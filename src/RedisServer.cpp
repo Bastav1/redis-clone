@@ -1,6 +1,7 @@
 #include "../include/RedisServer.h"
 #include "../include/RedisCommandHandler.h"
 #include "../include/RedisDatabase.h"
+#include "../include/Logger.h"
 
 #include <iostream>
 #include <sys/socket.h>
@@ -11,19 +12,44 @@
 #include <cstring>
 #include <signal.h>
 
+using namespace std;
+
+// Initialize static members
+std::atomic<int> RedisServer::active_connections{0};
+std::atomic<int> RedisServer::commands_processed{0};
+
+int RedisServer::getActiveConnections() {
+    return active_connections.load();
+}
+
+int RedisServer::getCommandsProcessed() {
+    return commands_processed.load();
+}
+
+void RedisServer::incrementCommandsProcessed() {
+    commands_processed++;
+}
+
+bool RedisServer::isRunning() const {
+    return running.load();
+}
+
 // Global pointer for signal handling
 static RedisServer* globalServer = nullptr;
 
 void signalHandler(int signum) {
     if (globalServer) {
-        std::cout << "\nCaught signal " << signum << ", shutting down...\n";
+        Logger::getInstance().log("Caught signal " + to_string(signum) + ", initiating shutdown...");
         globalServer->shutdown();
     }
-    exit(signum);
 }
 
 void RedisServer::setupSignalHandler() {
     signal(SIGINT, signalHandler);
+    signal(SIGTERM, signalHandler);
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN); // Ignore broken pipes (e.g. client disconnects mid-send)
+#endif
 }
 
 RedisServer::RedisServer(int port) : port(port), server_socket(-1), running(true) {
@@ -32,22 +58,25 @@ RedisServer::RedisServer(int port) : port(port), server_socket(-1), running(true
 }
 
 void RedisServer::shutdown() {
+    if (!running) return;
     running = false;
     if (server_socket != -1) {
-        // Before shutdown, persist the database
-        if (RedisDatabase::getInstance().dump("dump.my_rdb"))
-            std::cout << "Database Dumped to dump.my_rdb\n";
-        else 
-            std::cerr << "Error dumping database\n";
+        // Before shutdown, persist the database to RDB
+        if (RedisDatabase::getInstance().dump("dump.my_rdb")) {
+            Logger::getInstance().log("Database persisted to dump.my_rdb successfully on shutdown");
+        } else {
+            Logger::getInstance().log("ERROR: Database failed to persist to dump.my_rdb on shutdown");
+        }
         close(server_socket);
+        server_socket = -1;
     }
-    std::cout << "Server Shutdown Complete!\n";
 }
 
 void RedisServer::run() {
     server_socket = socket(AF_INET, SOCK_STREAM, 0);
     if (server_socket < 0) {
-        std::cerr << "Error Creating Server Socket\n";
+        Logger::getInstance().log("ERROR: Creating server socket failed");
+        cerr << "Error Creating Server Socket\n";
         return;
     }
 
@@ -60,49 +89,69 @@ void RedisServer::run() {
     serverAddr.sin_addr.s_addr = INADDR_ANY;
 
     if (bind(server_socket, (struct sockaddr*)&serverAddr, sizeof(serverAddr)) < 0) {
-        std::cerr << "Error Binding Server Socket\n";
+        Logger::getInstance().log("ERROR: Binding server socket failed");
+        cerr << "Error Binding Server Socket\n";
+        close(server_socket);
+        server_socket = -1;
         return;
     }
 
-    if (listen(server_socket, 10) < 0) {
-        std::cerr << "Error Listening On Server Socket\n";
+    if (listen(server_socket, 128) < 0) {
+        Logger::getInstance().log("ERROR: Listening on server socket failed");
+        cerr << "Error Listening On Server Socket\n";
+        close(server_socket);
+        server_socket = -1;
         return;
     } 
 
-    std::cout << "Redis Server Listening On Port " << port << "\n";
-
-    std::vector<std::thread> threads;
-    RedisCommandHandler cmdHandler;
+    Logger::getInstance().log("Redis Server Listening On Port " + to_string(port));
 
     while (running) {
         int client_socket = accept(server_socket, nullptr, nullptr);
         if (client_socket < 0) {
-            if (running) 
-                std::cerr << "Error Accepting Client Connection\n";
+            if (running) {
+                Logger::getInstance().log("ERROR: Accepting client connection failed");
+            }
             break;
         }
 
-        threads.emplace_back([client_socket, &cmdHandler](){
-            char buffer[1024];
+        active_connections++;
+        
+        // Spawn client thread and detach immediately to avoid tracking vector leaks
+        std::thread([client_socket]() {
+            Logger::getInstance().log("Connection accepted (socket " + to_string(client_socket) + ")");
+            RedisCommandHandler cmdHandler(client_socket);
+            
+            string connection_buffer;
+            char buffer[2048];
+            
             while (true) {
-                memset(buffer, 0, sizeof(buffer));
-                int bytes = recv(client_socket, buffer, sizeof(buffer) - 1, 0);
-                if (bytes <= 0) break;
-                std::string request(buffer, bytes);
-                std::string response = cmdHandler.processCommand(request);
-                send(client_socket, response.c_str(), response.size(), 0);
+                int bytes = recv(client_socket, buffer, sizeof(buffer), 0);
+                if (bytes <= 0) {
+                    break; // Connection closed or error
+                }
+                connection_buffer.append(buffer, bytes);
+                
+                // Process all fully read commands in the stream
+                while (true) {
+                    size_t bytes_consumed = 0;
+                    string response = cmdHandler.processCommand(connection_buffer, bytes_consumed);
+                    
+                    if (bytes_consumed == 0) {
+                        break; // Command is incomplete, wait for more packets
+                    }
+                    
+                    RedisServer::incrementCommandsProcessed();
+                    if (!response.empty()) {
+                        send(client_socket, response.c_str(), response.size(), 0);
+                    }
+                    connection_buffer.erase(0, bytes_consumed);
+                }
             }
+            
+            Logger::getInstance().log("Connection closed (socket " + to_string(client_socket) + ")");
             close(client_socket);
-        });
+            active_connections--;
+        }).detach();
     }
-    
-    for (auto& t : threads) {
-        if (t.joinable()) t.join();
-    }
-
-    // Before shutdown, persist the database
-    if (RedisDatabase::getInstance().dump("dump.my_rdb"))
-        std::cout << "Database Dumped to dump.my_rdb\n";
-    else 
-        std::cerr << "Error dumping database\n";
 }

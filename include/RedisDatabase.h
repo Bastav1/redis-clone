@@ -6,50 +6,70 @@
 #include <unordered_map>
 #include <vector>
 #include <chrono>
+#include <fstream>
+
+using namespace std;
 
 class RedisDatabase {
 public: 
     // Get the singleton instance
     static RedisDatabase& getInstance();
 
-    // Common Comands
+    // Common Commands
     bool flushAll();
 
     // Key/Value Operations
-    void set(const std::string& key, const std::string& value);
-    bool get(const std::string& key, std::string& value);
-    std::vector<std::string> keys();
-    std::string type(const std::string& key);
-    bool del(const std::string& key);
-    bool expire(const std::string& key, int seconds);
-    void purgeExpired();
-    bool rename(const std::string& oldKey, const std::string& newKey);
+    void set(const string& key, const string& value);
+    bool get(const string& key, string& value);
+    vector<string> keys();
+    string type(const string& key);
+    bool del(const string& key);
+    bool expire(const string& key, int seconds);
+    void purgeExpired(); // Public interface locks mutex
+    bool rename(const string& oldKey, const string& newKey);
 
-    // List Opreations
-    std::vector<std::string> lget(const std::string& key);
-    ssize_t llen(const std::string& key);
-    void lpush(const std::string& key, const std::string& value);
-    void rpush(const std::string& key, const std::string& value);
-    bool lpop(const std::string& key, std::string& value);
-    bool rpop(const std::string& key, std::string& value);
-    int lrem(const std::string& key, int count, const std::string& value);
-    bool lindex(const std::string& key, int index, std::string& value);
-    bool lset(const std::string& key, int index, const std::string& value);
+    // List Operations
+    vector<string> lget(const string& key);
+    ssize_t llen(const string& key);
+    void lpush(const string& key, const string& value);
+    void rpush(const string& key, const string& value);
+    bool lpop(const string& key, string& value);
+    bool rpop(const string& key, string& value);
+    int lrem(const string& key, int count, const string& value);
+    bool lindex(const string& key, int index, string& value);
+    bool lset(const string& key, int index, const string& value);
+    vector<string> lrange(const string& key, int start, int stop); // New Command
 
     // Hash Operations
-    bool hset(const std::string& key, const std::string& field, const std::string& value);
-    bool hget(const std::string& key, const std::string& field, std::string& value);
-    bool hexists(const std::string& key, const std::string& field);
-    bool hdel(const std::string& key, const std::string& field);
-    std::unordered_map<std::string, std::string> hgetall(const std::string& key);
-    std::vector<std::string> hkeys(const std::string& key);
-    std::vector<std::string> hvals(const std::string& key);
-    ssize_t hlen(const std::string& key);
-    bool hmset(const std::string& key, const std::vector<std::pair<std::string, std::string>>& fieldValues);
+    bool hset(const string& key, const string& field, const string& value);
+    bool hget(const string& key, const string& field, string& value);
+    bool hexists(const string& key, const string& field);
+    bool hdel(const string& key, const string& field);
+    unordered_map<string, string> hgetall(const string& key);
+    vector<string> hkeys(const string& key);
+    vector<string> hvals(const string& key);
+    ssize_t hlen(const string& key);
+    bool hmset(const string& key, const vector<pair<string, string>>& fieldValues);
 
-    // Persistance: Dump / load the database from a file.
-    bool dump(const std::string& filename);
-    bool load(const std::string& filename);
+    // Expiration operations
+    int ttl(const string& key); // New Command
+    bool persist(const string& key); // New Command
+
+    // Persistence
+    bool dump(const string& filename);
+    bool load(const string& filename);
+    
+    // AOF support
+    void appendToAOF(const vector<string>& tokens);
+    bool loadFromAOF(const string& filename);
+    void setReplayingAOF(bool replaying);
+
+    // Metrics for Dashboard
+    size_t getKeyCount();
+    size_t getStringKeyCount();
+    size_t getListKeyCount();
+    size_t getHashKeyCount();
+    size_t getTTLKeyCount();
 
 private:
     RedisDatabase() = default;
@@ -57,12 +77,25 @@ private:
     RedisDatabase(const RedisDatabase&) = delete;
     RedisDatabase& operator=(const RedisDatabase&) = delete;
 
-    std::mutex db_mutex;
-    std::unordered_map<std::string, std::string> kv_store;
-    std::unordered_map<std::string, std::vector<std::string>> list_store;
-    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> hash_store;
+    // Internal lock-free helpers (assumes db_mutex is held)
+    bool checkExpired(const string& key);
+    void purgeExpiredNoLock();
+    void clearOtherTypes(const string& key, const string& activeType);
 
-    std::unordered_map<std::string, std::chrono::steady_clock::time_point> expiry_map;
+    recursive_mutex db_mutex;
+    unordered_map<string, string> kv_store;
+    unordered_map<string, vector<string>> list_store;
+    unordered_map<string, unordered_map<string, string>> hash_store;
+    unordered_map<string, chrono::steady_clock::time_point> expiry_map;
+
+    // AOF file handling
+    mutex aof_mutex;
+    ofstream aof_stream;
+    bool replaying_aof = false;
 };
+
+// URL Encoding/Decoding helpers for safe text persistence
+string urlEncode(const string& value);
+string urlDecode(const string& value);
 
 #endif

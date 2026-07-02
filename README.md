@@ -1,182 +1,93 @@
-# Welcome to My Cpp Redis Server
-***
+# Redis-Style In-Memory C++ Server
 
-**Step‑by‑Step Video Tutorial:** Watch the full implementation from start to finish on YouTube:\
-[Build Your Own Redis Server in C++](https://youtube.com/playlist?list=PL6F3pyVdiAkfr4HaJXNrQDviFJNUWahgI&si=145SP0xehVBxciS0) \
-*The full playlist will be available on May 11.*
+A high-performance, robust, multithreaded Redis-compatible in-memory data store written in C++. It supports strings, lists, and hashes, full RESP protocol parsing (with pipeline/partial read handling), multi-client concurrency, Pub/Sub messaging, AOF logging, and a beautiful terminal-based GUI dashboard.
 
----
-
-## Task
-A lightweight Redis-compatible in-memory data store written in C++. Supports strings, lists, and hashes, full Redis Serialization Protocol (RESP) parsing, multi-client concurrency, and periodic disk persistence.
+For a detailed explanation of the system architecture, flow diagrams, and a comprehensive list of supported commands, please refer to [documentation.md](documentation.md).
 
 ---
 
-## Description
-**Name:** `my_redis_server`  
-**Default Port:** `6379`  
+## ✨ Features & Enhancements
 
-This project implements a Redis clone in C++, providing common Redis commands over a plain TCP socket using the RESP protocol. It supports:
-
-- **Common Commands:** PING, ECHO, FLUSHALL
-- **Key/Value:** SET, GET, KEYS, TYPE, DEL/UNLINK, EXPIRE, RENAME
-- **List:** LGET, LLEN, LPUSH/RPUSH (multi-element), LPOP/RPOP, LREM, LINDEX, LSET
-- **Hash:** HSET, HGET, HEXISTS, HDEL, HKEYS, HVALS, HLEN, HGETALL, HMSET
-
-Data is automatically dumped to `dump.my_rdb` every 300 seconds and on graceful shutdown; at startup, the server attempts to load from this file.
+- **Modern C++ Architecture**: Built using clean, thread-safe C++17 paradigms.
+- **Robust RESP Parser**: Custom stateful RESP parser that handles TCP stream fragmentation (partial reads) and pipelined commands.
+- **Lazy Expiration (O(1))**: Replaced expensive scans of TTL keys with O(1) lazy eviction on key access.
+- **Type Safety & Integrity**: Guarantees key type consistency across stores. If a key is overwritten with a different type, previous values in other stores are cleaned up.
+- **Pub/Sub Subsystem**: Fully implemented `SUBSCRIBE`, `UNSUBSCRIBE`, and `PUBLISH` messaging patterns with a thread-safe registry.
+- **Dual-Layer Persistence**:
+  - **AOF Logging (`appendonly.aof`)**: Successful database mutations are synchronously written as raw RESP commands and replayed on startup.
+  - **RDB Backups (`dump.my_rdb`)**: Periodically dumps database memory states. Space and colon characters are percent-encoded to prevent data corruption.
+- **Terminal GUI Dashboard**: Real-time server stats (uptime, connections, keys by data type, commands run) and command log updates printed to TTY. Fallbacks to standard line logs if output is piped or redirected.
 
 ---
 
-## Repository Structure
+## 🛠️ Build and Run Instructions
+
+### Build with `make` (Unix / WSL)
+```bash
+make rebuild
+```
+
+### Manual Compilation
+```bash
+g++ -std=c++17 -Wall -pthread -Iinclude src/*.cpp -o my_redis_server
+```
+
+### Running the Server
+```bash
+# Starts server on default port 6379 (launches Terminal Dashboard if run in interactive shell)
+./my_redis_server
+
+# Starts server on custom port
+./my_redis_server 6380
+```
+
+---
+
+## 🧪 Testing
+
+We provide two test suites:
+1. **`test_all.sh`**: Validates the base command set (Strings, Lists, Hashes).
+2. **`test_extended.sh`**: Validates new features (spaces in keys, TTL, PERSIST, LRANGE, and Lazy Expiration).
+
+To run all tests inside a Unix or WSL bash shell:
+```bash
+# Start server in background
+./my_redis_server 6379 > server.log 2>&1 &
+sleep 2
+
+# Make scripts executable
+chmod +x test_all.sh test_extended.sh
+
+# Run tests
+./test_all.sh
+./test_extended.sh
+
+# Kill server gracefully (initiates RDB dump)
+kill %1
+```
+
+---
+
+## 📁 Repository Structure
 
 ```
-├── include/                # Public headers
-│   ├── RedisCommandHandler.h
-│   ├── RedisDatabase.h
-│   └── RedisServer.h
-├── src/                    # Implementation files
+├── include/                 # Header declarations
+│   ├── Logger.h             # Thread-safe logging
+│   ├── PubSubManager.h      # Pub/Sub registry and dispatching
+│   ├── RedisCommandHandler.h# Connection-bound RESP command processor
+│   ├── RedisDatabase.h      # Synchronized in-memory stores and persistence
+│   └── RedisServer.h        # Multithreaded TCP socket server
+├── src/                     # C++ source code
+│   ├── Logger.cpp
+│   ├── PubSubManager.cpp
 │   ├── RedisCommandHandler.cpp
 │   ├── RedisDatabase.cpp
 │   ├── RedisServer.cpp
-│   └── main.cpp            # Entry point
-├── Concepts,UseCases&Tests.md    # Design concepts and command use cases
-├── Makefile                # Build rules
-├── README.md               # This documentation
-└── test_all.sh             # Bash script for all tests
+│   └── main.cpp             # Entry point (CLI & Dashboard GUI Loop)
+├── Concepts,UseCases&Tests.md
+├── documentation.md         # Full design diagrams and command references
+├── Makefile                 # Linux/WSL compilation rules
+├── README.md                # Project landing page
+├── test_all.sh              # Base testing script
+└── test_extended.sh         # Extended testing script
 ```
-
----
-
-## Installation
-This project uses a simple Makefile. Ensure you have a C++17 (or later) compiler.
-- `make`
-- `make clean`
-
-```bash
-# from project root
-make
-```
-
-Or compile manually:
-```bash
-g++ -std=c++17 -pthread -Iinclude src/*.cpp -o my_redis_server
-```
-
----
-
-## Usage
-After compiling the server, you can run it and use with client.
-
-### Running the Server
-
-Start the server on the default port (6379) or specify a port:
-
-```bash
-./my_redis_server            # listens on 6379
-./my_redis_server 6380       # listens on 6380
-```
-
-On startup, the server attempts to load `dump.my_rdb` if present:
-```
-Database Loaded From dump.my_rdb
-# or
-No dump found or load failed; starting with an empty database.
-```
-
-A background thread dumps the database every 5 minutes.
-
-To gracefully shutdown and persist immediately, press `Ctrl+C`.
-
----
-
-### Using the Server
-
-You can connect with the standard `redis-cli` or custom RESP client `my_redis_cli`.
-
-```bash
-# Using redis-cli:
-redis-cli -p 6379
-
-# Example session:
-127.0.0.1:6379> PING
-PONG
-
-127.0.0.1:6379> SET foo "bar"
-OK
-
-127.0.0.1:6379> GET foo
-"bar"
-```
-
----
-
-## Supported Commands
-
-### Common
-- **PING**: `PING` → `PONG`
-- **ECHO**: `ECHO <msg>` → `<msg>`
-- **FLUSHALL**: `FLUSHALL` → clear all data
-
-### Key/Value
-- **SET**: `SET <key> <value>` → store string
-- **GET**: `GET <key>` → retrieve string or nil
-- **KEYS**: `KEYS *` → list all keys
-- **TYPE**: `TYPE <key>` → `string`/`list`/`hash`/`none`
-- **DEL/UNLINK**: `DEL <key>` → delete key
-- **EXPIRE**: `EXPIRE <key> <seconds>` → set TTL
-- **RENAME**: `RENAME <old> <new>` → rename key
-
-### Lists
-- **LGET**: `LGET <key>` → all elements
-- **LLEN**: `LLEN <key>` → length
-- **LPUSH/RPUSH**: `LPUSH <key> <v1> [v2 ...]` / `RPUSH` → push multiple
-- **LPOP/RPOP**: `LPOP <key>` / `RPOP <key>` → pop one
-- **LREM**: `LREM <key> <count> <value>` → remove occurrences
-- **LINDEX**: `LINDEX <key> <index>` → get element
-- **LSET**: `LSET <key> <index> <value>` → set element
-
-### Hashes
-- **HSET**: `HSET <key> <field> <value>`
-- **HGET**: `HGET <key> <field>`
-- **HEXISTS**: `HEXISTS <key> <field>`
-- **HDEL**: `HDEL <key> <field>`
-- **HLEN**: `HLEN <key>` → field count
-- **HKEYS**: `HKEYS <key>` → all fields
-- **HVALS**: `HVALS <key>` → all values
-- **HGETALL**: `HGETALL <key>` → field/value pairs
-- **HMSET**: `HMSET <key> <f1> <v1> [f2 v2 ...]`
-
----
-
-## Design & Architecture
-
-- **Concurrency:** Each client is handled in its own `std::thread`.  
-- **Synchronization:** A single `std::mutex db_mutex` guards all in-memory stores.  
-- **Data Stores:**  
-  - `kv_store` (`unordered_map<string,string>`) for strings  
-  - `list_store` (`unordered_map<string,vector<string>>`) for lists  
-  - `hash_store` (`unordered_map<string,unordered_map<string,string>>`) for hashes
-- **Expiration:** Lazy eviction on each access via `purgeExpired()`, plus TTL map `expiry_map`.  
-- **Persistence:** Simplified RDB: text‐based dump/load in `dump.my_rdb`.  
-- **Singleton Pattern:** `RedisDatabase::getInstance()` enforces one shared instance.  
-- **RESP Parsing:** Custom parser in `RedisCommandHandler` supports both inline and array formats.
-
----
-
-## Concepts & Use Cases
-
-Refer to [Concepts,UseCases&Tests.md](Concepts,UseCases&Tests.md) for a detailed description of the underlying concepts (TCP sockets, RESP, data structures, etc.) and real‑world usage scenarios for each command.
-
----
-
-## Testing
-
-You can verify functionality interactively or via scripts. See the test examples in `Concepts,UseCases&Tests.md` or use the provided `test_all.sh` script for end‑to‑end validation.
-
----
-
-### The Core Team
-Selcuk Ata Aksoy 
-
-<span><i>Made at <a href='https://qwasar.io'>Qwasar SV -- Software Engineering School</a></i></span>
-<span><img alt='Qwasar SV -- Software Engineering School's Logo' src='https://storage.googleapis.com/qwasar-public/qwasar-logo_50x50.png' width='20px' /></span>

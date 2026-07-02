@@ -9,6 +9,11 @@ public:
     RedisServer(int port);
     void run();
     void shutdown();
+    bool isRunning() const; // Getter for dashboard status tracking
+
+    static int getActiveConnections();
+    static int getCommandsProcessed();
+    static void incrementCommandsProcessed();
 
 private:
     int port;
@@ -17,6 +22,9 @@ private:
 
     // Setup signal handling for graceful shutdown (ctrl + c) 
     void setupSignalHandler();
+
+    static std::atomic<int> active_connections;
+    static std::atomic<int> commands_processed;
 };
 
 #endif
