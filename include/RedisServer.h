@@ -1,6 +1,13 @@
 #ifndef REDIS_SERVER_H
 #define REDIS_SERVER_H
 
+#ifdef _WIN32
+    #include <winsock2.h>
+    typedef SOCKET socket_t;
+#else
+    typedef int socket_t;
+#endif
+
 #include <string>
 #include <atomic>
 
@@ -17,7 +24,7 @@ public:
 
 private:
     int port;
-    int server_socket;
+    socket_t server_socket;
     std::atomic<bool> running;
 
     // Setup signal handling for graceful shutdown (ctrl + c) 

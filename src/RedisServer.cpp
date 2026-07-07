@@ -4,13 +4,23 @@
 #include "../include/Logger.h"
 
 #include <iostream>
-#include <sys/socket.h>
-#include <unistd.h>
-#include <netinet/in.h>
 #include <vector>
 #include <thread>
 #include <cstring>
 #include <signal.h>
+
+#ifdef _WIN32
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #pragma comment(lib, "ws2_32.lib")
+    #define CLOSESOCK closesocket
+#else
+    #include <sys/socket.h>
+    #include <unistd.h>
+    #include <netinet/in.h>
+    #define CLOSESOCK close
+    #define INVALID_SOCKET (-1)
+#endif
 
 using namespace std;
 
@@ -52,36 +62,43 @@ void RedisServer::setupSignalHandler() {
 #endif
 }
 
-RedisServer::RedisServer(int port) : port(port), server_socket(-1), running(true) {
+RedisServer::RedisServer(int port) : port(port), server_socket(INVALID_SOCKET), running(true) {
     globalServer = this;
     setupSignalHandler();
+#ifdef _WIN32
+    WSADATA wsaData;
+    WSAStartup(MAKEWORD(2, 2), &wsaData);
+#endif
 }
 
 void RedisServer::shutdown() {
     if (!running) return;
     running = false;
-    if (server_socket != -1) {
+    if (server_socket != INVALID_SOCKET) {
         // Before shutdown, persist the database to RDB
         if (RedisDatabase::getInstance().dump("dump.my_rdb")) {
             Logger::getInstance().log("Database persisted to dump.my_rdb successfully on shutdown");
         } else {
             Logger::getInstance().log("ERROR: Database failed to persist to dump.my_rdb on shutdown");
         }
-        close(server_socket);
-        server_socket = -1;
+        CLOSESOCK(server_socket);
+        server_socket = INVALID_SOCKET;
     }
+#ifdef _WIN32
+    WSACleanup();
+#endif
 }
 
 void RedisServer::run() {
     server_socket = socket(AF_INET, SOCK_STREAM, 0);
-    if (server_socket < 0) {
+    if (server_socket == INVALID_SOCKET) {
         Logger::getInstance().log("ERROR: Creating server socket failed");
         cerr << "Error Creating Server Socket\n";
         return;
     }
 
     int opt = 1;
-    setsockopt(server_socket, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(server_socket, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
 
     sockaddr_in serverAddr{};
     serverAddr.sin_family = AF_INET;
@@ -91,24 +108,24 @@ void RedisServer::run() {
     if (bind(server_socket, (struct sockaddr*)&serverAddr, sizeof(serverAddr)) < 0) {
         Logger::getInstance().log("ERROR: Binding server socket failed");
         cerr << "Error Binding Server Socket\n";
-        close(server_socket);
-        server_socket = -1;
+        CLOSESOCK(server_socket);
+        server_socket = INVALID_SOCKET;
         return;
     }
 
     if (listen(server_socket, 128) < 0) {
         Logger::getInstance().log("ERROR: Listening on server socket failed");
         cerr << "Error Listening On Server Socket\n";
-        close(server_socket);
-        server_socket = -1;
+        CLOSESOCK(server_socket);
+        server_socket = INVALID_SOCKET;
         return;
-    } 
+    }
 
     Logger::getInstance().log("Redis Server Listening On Port " + to_string(port));
 
     while (running) {
-        int client_socket = accept(server_socket, nullptr, nullptr);
-        if (client_socket < 0) {
+        socket_t client_socket = accept(server_socket, nullptr, nullptr);
+        if (client_socket == INVALID_SOCKET) {
             if (running) {
                 Logger::getInstance().log("ERROR: Accepting client connection failed");
             }
@@ -150,7 +167,7 @@ void RedisServer::run() {
             }
             
             Logger::getInstance().log("Connection closed (socket " + to_string(client_socket) + ")");
-            close(client_socket);
+            CLOSESOCK(client_socket);
             active_connections--;
         }).detach();
     }

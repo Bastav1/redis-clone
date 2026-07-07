@@ -22,24 +22,61 @@ For a detailed explanation of the system architecture, flow diagrams, and a comp
 
 ## 🛠️ Build and Run Instructions
 
-### Build with `make` (Unix / WSL)
+Runs natively on Windows (no WSL/MSYS2 shell required at runtime — just a **mingw-w64** `g++`), as well as Linux, macOS, and WSL. See [RUNNING.md](RUNNING.md) for a full step-by-step guide, or [documentation.md](documentation.md) for details.
+
+### Build with `make`
 ```bash
 make rebuild
 ```
+Detects the OS automatically: produces `my_redis_server.exe` (linked with `ws2_32`) on Windows, `my_redis_server` on POSIX.
 
 ### Manual Compilation
+```powershell
+# Windows (mingw-w64)
+g++ -std=c++17 -Wall -pthread -Iinclude src/*.cpp -o my_redis_server.exe -lws2_32
+```
 ```bash
+# Linux/macOS/WSL
 g++ -std=c++17 -Wall -pthread -Iinclude src/*.cpp -o my_redis_server
 ```
 
-### Running the Server
-```bash
-# Starts server on default port 6379 (launches Terminal Dashboard if run in interactive shell)
-./my_redis_server
+### Build in VS Code
+Press `Ctrl+Shift+B` to build (`.vscode/tasks.json`), or `F5` to build and debug.
 
-# Starts server on custom port
+### Running the Server
+
+**Windows (VS Code, recommended):** `Ctrl+Shift+P` → "Tasks: Run Task" → **"run redis server"** (builds first, then runs in its own terminal panel with the live dashboard). Or press `F5` to build+run under the debugger.
+
+**Windows (PowerShell manually):**
+```powershell
+.\my_redis_server.exe          # default port 6379
+.\my_redis_server.exe 6380     # custom port
+```
+```bash
+# Linux/macOS/WSL
+./my_redis_server
 ./my_redis_server 6380
 ```
+
+### Connecting and Running Commands (Windows/PowerShell)
+
+With the server running in one terminal, open a **second** PowerShell tab and use the bundled [redis-client.ps1](redis-client.ps1) — no `redis-cli`/telnet install required:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+.\redis-client.ps1
+```
+
+This gives a `redis>` prompt where you can type commands directly:
+```
+PING
+SET name Claude
+GET name
+RPUSH mylist a b c
+LRANGE mylist 0 -1
+KEYS *
+```
+Type `quit` to disconnect. See [RUNNING.md](RUNNING.md) for the full walkthrough (compiler setup, build options, troubleshooting).
 
 ---
 
@@ -49,7 +86,7 @@ We provide two test suites:
 1. **`test_all.sh`**: Validates the base command set (Strings, Lists, Hashes).
 2. **`test_extended.sh`**: Validates new features (spaces in keys, TTL, PERSIST, LRANGE, and Lazy Expiration).
 
-To run all tests inside a Unix or WSL bash shell:
+These are bash scripts, so on Windows they need Git Bash (bundled with Git for Windows) or WSL to run — only the test scripts have this requirement, the server itself does not. To run all tests:
 ```bash
 # Start server in background
 ./my_redis_server 6379 > server.log 2>&1 &
@@ -86,8 +123,10 @@ kill %1
 │   └── main.cpp             # Entry point (CLI & Dashboard GUI Loop)
 ├── Concepts,UseCases&Tests.md
 ├── documentation.md         # Full design diagrams and command references
-├── Makefile                 # Linux/WSL compilation rules
+├── Makefile                 # Cross-platform (Windows/Linux/macOS/WSL) compilation rules
 ├── README.md                # Project landing page
+├── RUNNING.md               # Step-by-step build/run guide
+├── redis-client.ps1         # PowerShell TCP client for running commands without redis-cli/telnet
 ├── test_all.sh              # Base testing script
 └── test_extended.sh         # Extended testing script
 ```

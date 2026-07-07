@@ -4,10 +4,17 @@
 #include <iostream>
 #include <thread>
 #include <chrono>
-#include <unistd.h>
 #include <iomanip>
 #include <sstream>
 #include <fstream>
+
+#ifdef _WIN32
+    #include <io.h>
+    #define isatty _isatty
+    #define fileno _fileno
+#else
+    #include <unistd.h>
+#endif
 
 using namespace std;
 
@@ -82,7 +89,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Check if output is a terminal
-    bool is_tty = isatty(STDOUT_FILENO);
+    bool is_tty = isatty(fileno(stdout));
 
     Logger::getInstance().log("Starting Redis server...");
 

@@ -22,7 +22,8 @@ graph TD
         LoadRDB --> InitServer
         EmptyDB --> InitServer
         
-        InitServer --> SpawnTCP[Spawn TCP Accept Thread]
+        InitServer --> InitSockets["Init Socket Layer (WSAStartup on Windows / no-op on POSIX)"]
+        InitSockets --> SpawnTCP[Spawn TCP Accept Thread]
         InitServer --> SpawnRDB[Spawn Periodic Backup Thread]
         InitServer --> RunDashboard[Run Dashboard GUI / Log Loop]
     end
@@ -67,7 +68,7 @@ graph TD
         
         %% Disconnect
         ReadSocket -- Socket closed / error --> UnsubAll[Unsubscribe from all Pub/Sub channels]
-        UnsubAll --> CloseSocket[Close Socket]
+        UnsubAll --> CloseSocket["Close Socket (closesocket on Windows / close on POSIX)"]
         CloseSocket --> DecConn[Decrement Active Connections]
         DecConn --> EndClient([Client Thread End])
     end
@@ -99,23 +100,35 @@ graph TD
 
 ### Prerequisites
 To build and run this server, you need:
-- A C++17 (or C++20) compliant compiler (e.g., `g++` 8.0+ or `clang++` 7.0+).
+- A C++17 (or C++20) compliant compiler with Win32-threading support on Windows — a **mingw-w64** `g++` (8.0+), not the older MinGW.org distribution, which lacks `std::thread`/`std::mutex` support. On Linux/macOS, any `g++` 8.0+ or `clang++` 7.0+ works.
 - Standard development libraries (`pthread`).
-- A Unix-like environment (WSL on Windows, Linux, or macOS) due to POSIX network socket dependencies (`sys/socket.h`).
+
+The socket layer is platform-conditional (`winsock2.h`/`ws2tcpip.h` + `ws2_32.lib` on Windows, `sys/socket.h`/`unistd.h`/`netinet/in.h` on POSIX), so the server builds and runs natively on Windows, Linux, macOS, or WSL — no Unix-like environment is required.
 
 ### Build Steps
 
-#### Using `make`:
+#### Using `make` (Windows via `mingw32-make`, or Unix/WSL via `make`):
 Run the following command from the project root to compile the executable:
 ```bash
 make rebuild
 ```
+The Makefile detects the OS and produces `my_redis_server.exe` (linking `ws2_32`) on Windows or `my_redis_server` on POSIX.
 
 #### Manual Compilation:
-If you do not have `make` installed, compile using `g++` directly:
+If you do not have `make` installed, compile using `g++` directly.
+
+Windows (mingw-w64):
+```powershell
+g++ -std=c++17 -Wall -pthread -Iinclude src/*.cpp -o my_redis_server.exe -lws2_32
+```
+
+Linux/macOS/WSL:
 ```bash
 g++ -std=c++17 -Wall -pthread -Iinclude src/*.cpp -o my_redis_server
 ```
+
+#### Using VS Code directly:
+The repo includes `.vscode/tasks.json` and `.vscode/launch.json`. Press `Ctrl+Shift+B` to build, or `F5` to build and debug with GDB — no terminal commands needed.
 
 ---
 
@@ -123,7 +136,12 @@ g++ -std=c++17 -Wall -pthread -Iinclude src/*.cpp -o my_redis_server
 
 ### 1. Launch the Server
 Start the server specifying a port number (default is 6379):
+```powershell
+# Windows (PowerShell/cmd)
+.\my_redis_server.exe 6379
+```
 ```bash
+# Linux/macOS/WSL
 ./my_redis_server 6379
 ```
 

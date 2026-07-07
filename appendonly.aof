@@ -460,3 +460,10 @@ $10
 expire:key
 $1
 2
+*3
+$3
+SET
+$4
+name
+$6
+Bastav

@@ -1,5 +1,12 @@
 MyRedisCLI
 
 dump.my_rdb
+appendonly.aof
+server.log
 
-build
+build/
+*.o
+*.obj
+*.d
+*.exe
+my_redis_server
